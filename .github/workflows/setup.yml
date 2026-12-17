@@ -1,0 +1,41 @@
+name: One-off setup
+
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: "1 = Register with Tesla, 2 = Connect to Tesla"
+        type: choice
+        options: ["1 Register with Tesla", "2 Connect to Tesla"]
+      code:
+        description: "Step 2 only: paste the code from the Tesla login page"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tesla
+  cancel-in-progress: false
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run step
+        env:
+          TESLA_CLIENT_ID: ${{ secrets.TESLA_CLIENT_ID }}
+          TESLA_CLIENT_SECRET: ${{ secrets.TESLA_CLIENT_SECRET }}
+          CODE: ${{ inputs.code }}
+        run: |
+          case "${{ inputs.step }}" in
+            1*) python3 scripts/powerwall.py register ;;
+            2*) python3 scripts/powerwall.py authorise "$CODE" ;;
+          esac
+      - name: Save Tesla login (encrypted)
+        run: |
+          git config user.name "powerwall-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/ || true
+          git diff --cached --quiet || (git commit -m "Save Tesla login" && git push)

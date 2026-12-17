@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Powerwall night charge</title>
+<style>
+:root{--bg:#f7f7f5;--fg:#1d1d1b;--muted:#666;--card:#fff;--accent:#0b6e4f;--line:#ddd}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#eee;--muted:#aaa;--card:#222;--accent:#3ec28f;--line:#333}}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:24px 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin:16px 0}
+input{width:100%;box-sizing:border-box;padding:12px;font-size:16px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+button{margin-top:12px;width:100%;padding:14px;font-size:17px;border:0;border-radius:8px;background:var(--accent);color:#fff}
+p.small{color:var(--muted);font-size:14px}
+</style></head><body><main>
+<h1>Powerwall night charge</h1>
+<p>Sets the Powerwall backup reserve to 100% from 23:30 to 05:30 (UK time) so it fills on the cheap rate, then back to 5%.</p>
+<div class="card">
+<h2>Connect to Tesla</h2>
+<p>Paste your Tesla <b>Client ID</b>, then tap the button and log in to Tesla.</p>
+<input id="cid" placeholder="Client ID" autocomplete="off">
+<button onclick="go()">Log in to Tesla</button>
+<p class="small">After you approve, you'll land on a page showing a code to copy.</p>
+</div>
+<script>
+function go(){
+  var id=document.getElementById('cid').value.trim();
+  if(!id){alert('Paste the Client ID first');return;}
+  var q=new URLSearchParams({response_type:'code',client_id:id,
+    redirect_uri:'https://jpmymy.github.io/callback.html',
+    scope:'openid offline_access energy_device_data energy_cmds',
+    state:Math.random().toString(36).slice(2),prompt_missing_scopes:'true'});
+  location.href='https://auth.tesla.com/oauth2/v3/authorize?'+q.toString();
+}
+</script>
+</main></body></html>
