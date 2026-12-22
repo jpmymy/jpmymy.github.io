@@ -9,6 +9,7 @@ Commands:
   register            one-off: register this website with Tesla
   authorise CODE      one-off: swap the code from the Tesla login for tokens
   run [auto|night|day]  set the reserve (auto picks from UK local time)
+  wait                if a switch time is near, sleep until exactly then
 
 Secrets (from GitHub Actions): TESLA_CLIENT_ID, TESLA_CLIENT_SECRET.
 The rotating Tesla login token is kept encrypted in state/token.enc,
@@ -18,16 +19,18 @@ import json
 import os
 import subprocess
 import sys
+import time as clock
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, time
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 # ---- settings -------------------------------------------------------------
 NIGHT_START = time(23, 30)   # cheap rate starts (UK time)
-NIGHT_END = time(5, 30)      # cheap rate ends (UK time)
+NIGHT_END = time(5, 28)      # switch back just before cheap rate ends at 05:30 (UK time)
+MAX_WAIT_MINUTES = 120       # a run this close to the next switch waits for it
 NIGHT_RESERVE = 100          # % during the cheap rate
 DAY_RESERVE = 5              # % the rest of the day
 DOMAIN = "jpmymy.github.io"
@@ -142,6 +145,40 @@ def wanted_mode(now=None):
     return "night" if (t >= NIGHT_START or t < NIGHT_END) else "day"
 
 
+def seconds_to_next_switch(now=None):
+    now = now or datetime.now(TZ)
+    gaps = []
+    for day in (0, 1):
+        for t in (NIGHT_START, NIGHT_END):
+            at = datetime.combine(now.date() + timedelta(days=day), t, tzinfo=TZ)
+            gaps.append((at.astimezone(timezone.utc) - now.astimezone(timezone.utc)).total_seconds())
+    return min(g for g in gaps if g > 0)
+
+
+def wait():
+    gap = seconds_to_next_switch()
+    waited = gap <= MAX_WAIT_MINUTES * 60
+    if waited:
+        print(f"Waiting {gap / 60:.0f} minutes for the next switch.", flush=True)
+        clock.sleep(gap + 2)
+    else:
+        print(f"Next switch is {gap / 3600:.1f} hours away. Not waiting.")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"waited={'true' if waited else 'false'}\n")
+
+
+def run_with_retries(mode="auto", tries=4):
+    for attempt in range(1, tries + 1):
+        try:
+            return run(mode)
+        except (SystemExit, OSError) as e:
+            if attempt == tries:
+                raise
+            print(f"Attempt {attempt} failed ({e}). Trying again in 20 seconds.", flush=True)
+            clock.sleep(20)
+
+
 def run(mode="auto"):
     if mode == "auto":
         mode = wanted_mode()
@@ -166,6 +203,8 @@ if __name__ == "__main__":
     elif args[0] == "authorise":
         authorise(args[1] if len(args) > 1 else "")
     elif args[0] == "run":
-        run(args[1] if len(args) > 1 else "auto")
+        run_with_retries(args[1] if len(args) > 1 else "auto")
+    elif args[0] == "wait":
+        wait()
     else:
         sys.exit(__doc__)

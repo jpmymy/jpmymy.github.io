@@ -1,12 +1,13 @@
 name: Powerwall night charge
 
-# Times are UTC. Several runs cover both GMT and BST; the script works out
-# from UK time whether it should be the night (100%) or day (5%) setting.
+# GitHub starts scheduled jobs 25-60 minutes late, so jobs are booked well
+# ahead and then wait until the exact UK switch time (23:30 and 05:28).
+# Times below are UTC and cover both GMT and BST. The later ones are backups.
 on:
   schedule:
-    - cron: "35 22,23 * * *"
+    - cron: "5,35 21,22,23 * * *"
     - cron: "5 0 * * *"
-    - cron: "35 4,5 * * *"
+    - cron: "5,35 3,4,5 * * *"
     - cron: "5 6 * * *"
   workflow_dispatch:
     inputs:
@@ -19,24 +20,43 @@ on:
 permissions:
   contents: write
 
+# One at a time (the Tesla login is single use). A manual run replaces a waiting one.
 concurrency:
   group: tesla
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
+env:
+  TESLA_CLIENT_ID: ${{ secrets.TESLA_CLIENT_ID }}
+  TESLA_CLIENT_SECRET: ${{ secrets.TESLA_CLIENT_SECRET }}
 
 jobs:
   set-reserve:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
-      - name: Set Powerwall backup reserve
+        with:
+          ref: main   # always the newest saved Tesla login
+      - name: Set reserve for right now
         env:
-          TESLA_CLIENT_ID: ${{ secrets.TESLA_CLIENT_ID }}
-          TESLA_CLIENT_SECRET: ${{ secrets.TESLA_CLIENT_SECRET }}
-        run: python3 scripts/powerwall.py run "${{ inputs.mode || 'auto' }}"
-      - name: Save refreshed Tesla login (encrypted)
+          MODE: ${{ inputs.mode || 'auto' }}
+        run: python3 scripts/powerwall.py run "$MODE"
+      - name: Save refreshed Tesla login
         if: always()
-        run: |
-          git config user.name "powerwall-bot"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state/token.enc
-          git diff --cached --quiet || (git commit -m "Refresh Tesla login" && git push)
+        run: bash scripts/save_login.sh
+      - name: Wait for the exact switch time
+        id: wait
+        if: ${{ !cancelled() && (inputs.mode || 'auto') == 'auto' }}
+        run: python3 scripts/powerwall.py wait
+      - name: Switch on time
+        if: ${{ !cancelled() && steps.wait.outputs.waited == 'true' }}
+        run: python3 scripts/powerwall.py run auto
+      - name: Save refreshed Tesla login again
+        if: ${{ always() && steps.wait.outputs.waited == 'true' }}
+        run: bash scripts/save_login.sh
+      - name: Check the change stuck, and correct it if not
+        if: ${{ !cancelled() && steps.wait.outputs.waited == 'true' }}
+        run: sleep 90 && python3 scripts/powerwall.py run auto
+      - name: Save refreshed Tesla login after the check
+        if: ${{ always() && steps.wait.outputs.waited == 'true' }}
+        run: bash scripts/save_login.sh
